@@ -150,7 +150,36 @@ impl<T: CanonicalSerialize> CanonicalSerialize for Vec<T> {
 }
 
 impl_valid_seq!(Vec<T>);
-impl_canonical_deserialize_seq!(Vec<T>);
+
+impl<T: CanonicalDeserialize> CanonicalDeserialize for Vec<T> {
+    #[inline]
+    fn deserialize_with_mode<R: Read>(
+        mut reader: R,
+        compress: Compress,
+        validate: Validate,
+    ) -> Result<Self, SerializationError> {
+        let len = u64::deserialize_with_mode(&mut reader, compress, validate)?
+            .try_into()
+            .map_err(|_| SerializationError::NotEnoughSpace)?;
+
+        // Collecting through `Result<Vec<_>, _>` hides the iterator's lower size
+        // bound, so `Vec` grows repeatedly while deserializing. The encoded length
+        // is known up front; reserve it and deserialize directly into that buffer.
+        let mut values = Vec::with_capacity(len);
+        for _ in 0..len {
+            values.push(T::deserialize_with_mode(
+                &mut reader,
+                compress,
+                Validate::No,
+            )?);
+        }
+
+        if validate == Validate::Yes {
+            T::batch_check(values.iter())?;
+        }
+        Ok(values)
+    }
+}
 
 impl_canonical_serialize_seq!(VecDeque<T>);
 impl_valid_seq!(VecDeque<T>);
